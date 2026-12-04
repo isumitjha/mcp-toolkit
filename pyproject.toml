@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "isumitjha-mcp-toolkit"
+version = "0.1.0"
+description = "A read-only MCP server that gives coding agents facts about the developer's machine: tools on PATH, port listeners and dotenv keys"
+readme = "README.md"
+requires-python = ">=3.13"
+license = "MIT"
+authors = [{ name = "Sumit Jha" }]
+dependencies = ["mcp>=2.3,<3", "pydantic>=2.12,<3"]
+
+[project.scripts]
+mcp-toolkit = "mcp_toolkit.server:main"
+
+[dependency-groups]
+dev = ["pytest>=9", "ruff>=0.17", "ty>=1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mcp_toolkit"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+extend-select = ["B", "I", "SIM", "UP"]
