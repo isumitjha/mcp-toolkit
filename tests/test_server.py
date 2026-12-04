@@ -23,8 +23,8 @@ PEM = [
 ]
 
 
-async def call(tool, arguments=None, roots=()):
-    async with Client(create_server(roots)) as client:
+async def call(tool, arguments=None, roots=(), tools=()):
+    async with Client(create_server(roots, tools)) as client:
         return await client.call_tool(tool, arguments or {})
 
 
@@ -107,6 +107,20 @@ async def test_check_tools_cleans_paths_from_the_system(tmp_path, make_tool, mon
     assert report["path_problems"] == [
         "PATH entry does not exist: " + missing.replace("\x1b", "\ufffd")
     ]
+
+
+@pytest.mark.anyio
+async def test_check_tools_reports_tools_added_with_the_tool_option(make_tool):
+    cargo = make_tool("cargo", "echo 'cargo 1.90.0'")
+    result = await call("check_tools", tools=["cargo", "git", "cargo"])
+    names = [tool["name"] for tool in result.structured_content["tools"]]
+    assert names == ["git", "python3", "pip3", "node", "npm", "uv", "docker", "cargo"]
+    assert result.structured_content["tools"][-1] == {
+        "name": "cargo",
+        "path": cargo,
+        "version": "cargo 1.90.0",
+        "shadowed": [],
+    }
 
 
 @pytest.mark.anyio
@@ -305,16 +319,18 @@ async def test_console_script_serves_over_stdio_and_keeps_stdin_from_tools(
 ):
     # Over stdio, a tool that read stdin would hang or swallow the client's messages.
     make_tool("git", 'if read -r line; then echo "read: $line"; else echo "git version 9.9"; fi')
+    make_tool("deno", "echo 'deno 2.5.0'")
     (tmp_path / ".env").write_text("A=1\n")
     server = StdioServerParameters(
         command=str(Path(sys.executable).parent / "mcp-toolkit"),
-        args=["--root", str(tmp_path)],
+        args=["--root", str(tmp_path), "--tool", "deno"],
         env={"PATH": str(bin_dir)},
     )
     async with Client(server) as client:
         tools = (await client.call_tool("check_tools", {})).structured_content
         env = await client.call_tool("compare_env_keys", {"reference": ".env", "target": ".env"})
     assert tools and tools["tools"][0]["version"] == "git version 9.9"
+    assert tools["tools"][-1]["version"] == "deno 2.5.0"
     assert env.structured_content == {
         "missing": [],
         "extra": [],
@@ -329,3 +345,11 @@ def test_main_refuses_a_root_that_is_not_a_directory(tmp_path, capsys):
         main(["--root", str(tmp_path / "missing")])
     assert exc.value.code == 2
     assert "is not a directory" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["../tools/evil", "bin/evil", ""])
+def test_main_accepts_only_command_names_for_tool(name, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--tool", name])
+    assert exc.value.code == 2
+    assert "is not a command name" in capsys.readouterr().err

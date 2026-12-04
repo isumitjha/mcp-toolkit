@@ -54,6 +54,8 @@ Where `git`, `python3`, `pip3`, `node`, `npm`, `uv` and `docker` resolve on `PAT
 
 This is the server's own `PATH`, which the client sets when it starts the server. Desktop apps often get a shorter `PATH` than a login shell, a common reason for a tool to be missing here but present in a terminal.
 
+New in 0.2.0: to report more tools, start the server with `--tool NAME`, once per tool, for example `--tool cargo --tool deno`. They are listed after the default seven. Only add tools that print their version for `--version` and do nothing else: the server runs them exactly like the defaults. That is also why `pnpm` and `yarn` are not defaults: when they come from Corepack, the first run can download them. The agent cannot add tools; only the person who configures the server can.
+
 ### `find_port_listeners`
 
 Processes listening on a TCP `port` (1-65535), or on every TCP port when it is omitted.
@@ -101,7 +103,7 @@ The `path` must be inside a `--root`, after symlinks are resolved. To check inst
 The agent decides which tools to call and with which arguments, and it may be acting on text it read somewhere untrusted. So the server treats every argument as hostile and returns only what each tool describes.
 
 - **Read-only.** No tool runs a shell, writes a file, stops or signals a process, or opens a network connection.
-- **Fixed programs.** The server runs two kinds of program: `<tool> --version` for the seven tools above, and `lsof -nP -iTCP[:port] -sTCP:LISTEN -FpcLPn`. Both are taken only from absolute `PATH` directories, never from `.` or another relative entry, and run with an argument list instead of a shell command line, a timeout (5 and 15 seconds), stdin connected to `/dev/null` and a `PATH` without relative entries. At most 8 KiB of `--version` output and 1 MiB of `lsof` output is read; a program that prints more is stopped and counts as failed. Output is decoded with invalid bytes replaced. The port is checked to be an integer from 1 to 65535 before `lsof` runs, and `-n` and `-P` keep `lsof` from making DNS lookups.
+- **Fixed programs.** The server runs two kinds of program: `<tool> --version` for the seven tools above and any added with `--tool`, and `lsof -nP -iTCP[:port] -sTCP:LISTEN -FpcLPn`. Both are taken only from absolute `PATH` directories, never from `.` or another relative entry, and run with an argument list instead of a shell command line, a timeout (5 and 15 seconds), stdin connected to `/dev/null` and a `PATH` without relative entries. At most 8 KiB of `--version` output and 1 MiB of `lsof` output is read; a program that prints more is stopped and counts as failed. Output is decoded with invalid bytes replaced. The port is checked to be an integer from 1 to 65535 before `lsof` runs, and `-n` and `-P` keep `lsof` from making DNS lookups.
 - **Files only under `--root`.** A path is resolved first, including `..` and every symlink, and refused unless the result is inside one of the roots. That stops `../`, absolute paths and symlinks that point elsewhere. The resolved path is then opened from the root one directory at a time without following symlinks, so a directory or file swapped for a symlink after the check makes the read fail instead of leaving the root. Only regular files are read: FIFOs and devices, which could block or have side effects, are refused before they are opened, and at most 1 MiB of a dotenv file or 4 KiB of a binary is read. Error messages repeat the path the agent gave, not where a symlink led.
 - **`--root` is about files only.** It limits which files the file tools read, nothing else: `check_tools` reports where tools are installed and which `PATH` entries have problems, wherever they are on the machine.
 - **No root by default.** Without `--root`, the file tools refuse every path. The working directory would be a convenient default, but clients start servers in different places, often the home directory or `/`, so that default could quietly mean everything. Roots come only from the command line, not from the client's MCP roots, so whoever configures the server sets the boundary.
@@ -124,7 +126,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Roadmap
 
-- `--tool NAME` to check more tools than the default seven
 - The working directory of each listening process, to tell which project a dev server belongs to
 
 ## License
