@@ -3,7 +3,7 @@
 import unicodedata
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 
 def clean(text: str) -> str:
@@ -28,11 +28,17 @@ class ToolsReport(BaseModel):
 
 
 class Listener(BaseModel):
+    # `cwd` is set after parsing; validating it on assignment cleans it like the other fields.
+    model_config = ConfigDict(validate_assignment=True)
+
     command: Text
     pid: int
     user: Text
     protocol: Text
     address: Text = Field(description="Listening address and port, such as 127.0.0.1:5432")
+    cwd: Text | None = Field(
+        default=None, description="Working directory of the process; null if it is not shown"
+    )
 
 
 class PortListeners(BaseModel):

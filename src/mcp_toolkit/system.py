@@ -151,6 +151,23 @@ def parse_listeners(output: str) -> list[Listener]:
     ]
 
 
+def working_directories(lsof: str, pids: list[int]) -> dict[int, str]:
+    """The working directory of each process in `pids` that lsof can see."""
+    command = [lsof, "-a", "-p", ",".join(map(str, pids)), "-d", "cwd", "-Fn"]
+    try:
+        # lsof exits 1 if any process could not be read, but still prints the others.
+        output = run(command, timeout=15).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    found, pid = {}, None
+    for line in output.splitlines():
+        if line.startswith("p"):
+            pid = int(line[1:])
+        elif line.startswith("n") and pid is not None:
+            found[pid] = line[1:]
+    return found
+
+
 def find_listeners(port: int | None) -> list[Listener]:
     lsof = shutil.which("lsof", path=absolute_path())
     if not lsof:
@@ -162,4 +179,9 @@ def find_listeners(port: int | None) -> list[Listener]:
     # lsof exits 1 when nothing matches; anything else is a real failure.
     if result.returncode not in (0, 1):
         raise ToolError(clean(f"lsof failed: {result.stderr.strip()}"))
-    return parse_listeners(result.stdout)
+    listeners = parse_listeners(result.stdout)
+    if listeners:
+        cwds = working_directories(lsof, sorted({listener.pid for listener in listeners}))
+        for listener in listeners:
+            listener.cwd = cwds.get(listener.pid)
+    return listeners
