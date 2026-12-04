@@ -53,9 +53,11 @@ def create_server(roots: Sequence[Path], tools: Sequence[str] = ()) -> MCPServer
         """List the processes listening on a local TCP port, or on every TCP port.
 
         Use it to find what holds a port, for example after an "address already in use" error.
-        Each listener has the command name, PID, user, protocol and listening address. The
-        operating system shows other users' processes only to root, so an empty list means that
-        no process visible to this user is listening. Nothing is stopped or signalled.
+        Each listener has the command name, PID, user, protocol, listening address and the
+        process's working directory (cwd), which usually tells which project a dev server was
+        started from. The operating system shows other users' processes only to root, so an empty
+        list means that no process visible to this user is listening. Nothing is stopped or
+        signalled, and command lines are not read.
         """
         return PortListeners(listeners=system.find_listeners(port))
 

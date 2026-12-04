@@ -34,18 +34,25 @@ def text_of(result):
 
 @pytest.fixture
 def fake_lsof(make_tool, tmp_path):
-    """A stand-in lsof that prints `stdout`, exits with `code` and records its arguments."""
+    """A stand-in lsof that records the arguments of every call.
 
-    def install(stdout="", code=0, stderr=""):
-        (tmp_path / "out").write_text(stdout)
-        (tmp_path / "err").write_text(stderr)
+    A listener query prints `stdout` and `stderr` and exits with `code`; a working directory
+    query (`-a -p PIDS -d cwd`) prints `cwd`.
+    """
+
+    def install(stdout="", code=0, stderr="", cwd=""):
+        for name, text in (("out", stdout), ("err", stderr), ("cwd", cwd)):
+            (tmp_path / name).write_text(text)
+        calls = tmp_path / "calls"
         make_tool(
             "lsof",
-            f"printf '%s\\n' \"$@\" > '{tmp_path}/args'\n"
+            f"printf '%s ' \"$@\" >> '{calls}'\necho >> '{calls}'\n"
+            f"if [ \"$2\" = -p ]; then /bin/cat '{tmp_path}/cwd'; exit 0; fi\n"
             f"/bin/cat '{tmp_path}/out'\n/bin/cat '{tmp_path}/err' >&2\nexit {code}",
         )
-        args = tmp_path / "args"
-        return lambda: args.read_text().splitlines() if args.exists() else None
+        return lambda: (
+            [line.split() for line in calls.read_text().splitlines()] if calls.exists() else []
+        )
 
     return install
 
@@ -125,7 +132,10 @@ async def test_check_tools_reports_tools_added_with_the_tool_option(make_tool):
 
 @pytest.mark.anyio
 async def test_find_port_listeners_runs_lsof_with_fixed_arguments(fake_lsof):
-    lsof_args = fake_lsof("p812\ncpost\x1b]0;gres\nLalice\nf7\nPTCP\nn127.0.0.1:5432\n")
+    lsof_calls = fake_lsof(
+        "p812\ncpost\x1b]0;gres\nLalice\nf7\nPTCP\nn127.0.0.1:5432\n",
+        cwd="p812\nfcwd\nn/srv/db\x1b[0m\n",
+    )
     result = await call("find_port_listeners", {"port": 5432})
     assert result.structured_content == {
         "listeners": [
@@ -135,20 +145,42 @@ async def test_find_port_listeners_runs_lsof_with_fixed_arguments(fake_lsof):
                 "user": "alice",
                 "protocol": "TCP",
                 "address": "127.0.0.1:5432",
+                "cwd": "/srv/db\ufffd[0m",
             }
         ]
     }
-    assert lsof_args() == ["-nP", "-iTCP:5432", "-sTCP:LISTEN", "-FpcLPn"]
+    assert lsof_calls() == [
+        ["-nP", "-iTCP:5432", "-sTCP:LISTEN", "-FpcLPn"],
+        ["-a", "-p", "812", "-d", "cwd", "-Fn"],
+    ]
     await call("find_port_listeners")
-    assert lsof_args() == ["-nP", "-iTCP", "-sTCP:LISTEN", "-FpcLPn"]
+    assert lsof_calls()[2] == ["-nP", "-iTCP", "-sTCP:LISTEN", "-FpcLPn"]
+
+
+@pytest.mark.anyio
+async def test_find_port_listeners_asks_once_for_every_working_directory(fake_lsof):
+    lsof_calls = fake_lsof(
+        "p812\ncpostgres\nLalice\nf7\nPTCP\nn127.0.0.1:5432\nf8\nPTCP\nn[::1]:5432\n"
+        "p4410\ncnode\nLalice\nf23\nPTCP\nn*:3000\n",
+        cwd="p4410\nfcwd\nn/home/me/shop\n",
+    )
+    result = await call("find_port_listeners")
+    listeners = result.structured_content["listeners"]
+    assert [(item["pid"], item["cwd"]) for item in listeners] == [
+        (812, None),
+        (812, None),
+        (4410, "/home/me/shop"),
+    ]
+    assert lsof_calls()[1] == ["-a", "-p", "812,4410", "-d", "cwd", "-Fn"]
 
 
 @pytest.mark.anyio
 async def test_find_port_listeners_reports_nothing_listening(fake_lsof):
-    fake_lsof(code=1)
+    lsof_calls = fake_lsof(code=1)
     result = await call("find_port_listeners", {"port": 8080})
     assert not result.is_error
     assert result.structured_content == {"listeners": []}
+    assert len(lsof_calls()) == 1
 
 
 @pytest.mark.anyio
@@ -162,10 +194,10 @@ async def test_find_port_listeners_reports_lsof_failures(fake_lsof):
 @pytest.mark.anyio
 @pytest.mark.parametrize("port", [0, 65536, "3000; rm -rf /"])
 async def test_find_port_listeners_rejects_invalid_ports_before_running_lsof(fake_lsof, port):
-    lsof_args = fake_lsof()
+    lsof_calls = fake_lsof()
     result = await call("find_port_listeners", {"port": port})
     assert result.is_error
-    assert lsof_args() is None
+    assert lsof_calls() == []
 
 
 @pytest.mark.anyio

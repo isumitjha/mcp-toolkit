@@ -63,12 +63,12 @@ Processes listening on a TCP `port` (1-65535), or on every TCP port when it is o
 ```json
 {
   "listeners": [
-    {"command": "node", "pid": 4410, "user": "me", "protocol": "TCP", "address": "*:3000"}
+    {"command": "node", "pid": 4410, "user": "me", "protocol": "TCP", "address": "*:3000", "cwd": "/Users/me/code/shop"}
   ]
 }
 ```
 
-The operating system shows other users' processes only to root, so an empty list means that nothing visible to the server's user is listening.
+New in 0.2.0: `cwd` is the process's working directory, which usually tells which project a dev server was started from, for example another checkout of the same repository. It is null when the system does not show it, and like the paths from `check_tools` it is reported wherever it is on the machine, inside a `--root` or not. The operating system shows other users' processes only to root, so an empty list means that nothing visible to the server's user is listening.
 
 ### `compare_env_keys`
 
@@ -103,9 +103,9 @@ The `path` must be inside a `--root`, after symlinks are resolved. To check inst
 The agent decides which tools to call and with which arguments, and it may be acting on text it read somewhere untrusted. So the server treats every argument as hostile and returns only what each tool describes.
 
 - **Read-only.** No tool runs a shell, writes a file, stops or signals a process, or opens a network connection.
-- **Fixed programs.** The server runs two kinds of program: `<tool> --version` for the seven tools above and any added with `--tool`, and `lsof -nP -iTCP[:port] -sTCP:LISTEN -FpcLPn`. Both are taken only from absolute `PATH` directories, never from `.` or another relative entry, and run with an argument list instead of a shell command line, a timeout (5 and 15 seconds), stdin connected to `/dev/null` and a `PATH` without relative entries. At most 8 KiB of `--version` output and 1 MiB of `lsof` output is read; a program that prints more is stopped and counts as failed. Output is decoded with invalid bytes replaced. The port is checked to be an integer from 1 to 65535 before `lsof` runs, and `-n` and `-P` keep `lsof` from making DNS lookups.
+- **Fixed programs.** The server runs two kinds of program: `<tool> --version` for the seven tools above and any added with `--tool`, and `lsof`, first as `lsof -nP -iTCP[:port] -sTCP:LISTEN -FpcLPn` and then as `lsof -a -p PIDS -d cwd -Fn` for the processes it found. Both are taken only from absolute `PATH` directories, never from `.` or another relative entry, and run with an argument list instead of a shell command line, a timeout (5 and 15 seconds), stdin connected to `/dev/null` and a `PATH` without relative entries. At most 8 KiB of `--version` output and 1 MiB of `lsof` output is read; a program that prints more is stopped and counts as failed. Output is decoded with invalid bytes replaced. The port is checked to be an integer from 1 to 65535 before `lsof` runs, and `-n` and `-P` keep `lsof` from making DNS lookups.
 - **Files only under `--root`.** A path is resolved first, including `..` and every symlink, and refused unless the result is inside one of the roots. That stops `../`, absolute paths and symlinks that point elsewhere. The resolved path is then opened from the root one directory at a time without following symlinks, so a directory or file swapped for a symlink after the check makes the read fail instead of leaving the root. Only regular files are read: FIFOs and devices, which could block or have side effects, are refused before they are opened, and at most 1 MiB of a dotenv file or 4 KiB of a binary is read. Error messages repeat the path the agent gave, not where a symlink led.
-- **`--root` is about files only.** It limits which files the file tools read, nothing else: `check_tools` reports where tools are installed and which `PATH` entries have problems, wherever they are on the machine.
+- **`--root` is about files only.** It limits which files the file tools read, nothing else: `check_tools` reports where tools are installed and which `PATH` entries have problems, and `find_port_listeners` reports the working directory of every listening process it can see, which names the project of every dev server when `port` is omitted. These paths can be anywhere on the machine.
 - **No root by default.** Without `--root`, the file tools refuse every path. The working directory would be a convenient default, but clients start servers in different places, often the home directory or `/`, so that default could quietly mean everything. Roots come only from the command line, not from the client's MCP roots, so whoever configures the server sets the boundary.
 - **No secrets.** Dotenv values are skipped while parsing and are never stored, returned or logged; problems are reported by line number. Only files named like dotenv files are read, and files that are mostly not `KEY=value` are refused: lines of other files, such as private keys, can look like `NAME=` and would return part of a secret as a key name. Process command lines, which often contain tokens, are never read.
 - **Clean text.** Control and format characters in anything that came from the system (paths, versions, process names, `lsof` errors) are replaced with U+FFFD, so the output cannot carry terminal escape sequences or hidden bidirectional text.
@@ -123,10 +123,6 @@ uv run pytest
 Tests call every tool through the MCP SDK's in-memory client, and one test runs the installed `mcp-toolkit` command over stdio. A stand-in `lsof` records the arguments it was given, so the tests run anywhere. To try the server by hand, the [MCP Inspector](https://github.com/modelcontextprotocol/inspector) can start it: `npx @modelcontextprotocol/inspector uv run mcp-toolkit --root .`
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
-
-## Roadmap
-
-- The working directory of each listening process, to tell which project a dev server belongs to
 
 ## License
 
