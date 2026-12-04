@@ -4,6 +4,10 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+
+- `check_binary_architecture`: the CPU architectures in a Mach-O or ELF binary inside the allowed roots, read from the first 4 KiB without running it.
+
 ## [0.1.0]
 
 ### Added

@@ -1,11 +1,14 @@
 import json
 import os
+import platform
+import struct
 import sys
 from pathlib import Path
 
 import pytest
 from mcp import Client, StdioServerParameters
 
+from mcp_toolkit import files
 from mcp_toolkit.server import create_server, main
 
 SECRET = "s3cr3t-value-that-must-never-leave"
@@ -55,6 +58,7 @@ async def test_every_tool_is_read_only_and_returns_structured_output():
         "check_tools",
         "find_port_listeners",
         "compare_env_keys",
+        "check_binary_architecture",
     ]
     for tool in tools:
         assert tool.annotations and tool.annotations.read_only_hint is True
@@ -249,6 +253,50 @@ async def test_a_root_given_through_a_symlink_is_resolved(tmp_path):
     arguments = {"reference": ".env", "target": target}
     result = await call("compare_env_keys", arguments, [tmp_path / "link"])
     assert not result.is_error, text_of(result)
+
+
+@pytest.mark.anyio
+async def test_check_binary_architecture_reads_headers_inside_the_roots(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    intel = struct.pack("<III", 0xFEEDFACF, 0x01000007, 3) + bytes(20)
+    (root / "tool").write_bytes(intel)
+    (root / "run.sh").write_text("#!/bin/sh\n")
+    (tmp_path / "outside").write_bytes(intel)
+    result = await call("check_binary_architecture", {"path": "tool"}, [root])
+    assert result.structured_content == {"architectures": ["x86_64"], "arm64": False}
+    result = await call("check_binary_architecture", {"path": "run.sh"}, [root])
+    assert result.is_error
+    assert text_of(result).endswith("run.sh: not a Mach-O or ELF binary")
+    for path in ("../outside", str(tmp_path / "outside")):
+        result = await call("check_binary_architecture", {"path": path}, [root])
+        assert result.is_error
+        assert "outside the allowed roots" in text_of(result)
+
+
+@pytest.mark.anyio
+async def test_check_binary_architecture_reads_only_the_first_4_kib(tmp_path, monkeypatch):
+    header = struct.pack("<III", 0xFEEDFACF, 0x0100000C, 0) + bytes(20)
+    (tmp_path / "big").write_bytes(header + bytes(1024 * 1024))
+    real_read, sizes = files.read, []
+
+    def measuring_read(*args):
+        data = real_read(*args)
+        sizes.append(len(data))
+        return data
+
+    monkeypatch.setattr(files, "read", measuring_read)
+    result = await call("check_binary_architecture", {"path": "big"}, [tmp_path])
+    assert result.structured_content == {"architectures": ["arm64"], "arm64": True}
+    assert sizes == [4096]
+
+
+@pytest.mark.anyio
+async def test_check_binary_architecture_reads_a_real_interpreter():
+    python = Path(sys.executable).resolve()
+    result = await call("check_binary_architecture", {"path": python.name}, [python.parent])
+    machine = {"aarch64": "arm64"}.get(platform.machine(), platform.machine())
+    assert machine in result.structured_content["architectures"]
 
 
 @pytest.mark.anyio
