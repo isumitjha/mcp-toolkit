@@ -18,10 +18,11 @@ VERSION = version("isumitjha-mcp-toolkit")
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 
-def create_server(roots: Sequence[Path]) -> MCPServer:
+def create_server(roots: Sequence[Path], tools: Sequence[str] = ()) -> MCPServer:
     # Paths are compared after resolving symlinks, so the roots must be resolved too.
     roots = [root.resolve() for root in roots]
     allowed = ", ".join(map(str, roots)) or "none, so the file tools are disabled"
+    names = list(dict.fromkeys([*system.TOOLS, *tools]))
     server = MCPServer(
         "mcp-toolkit",
         version=VERSION,
@@ -33,13 +34,14 @@ def create_server(roots: Sequence[Path]) -> MCPServer:
     def check_tools() -> ToolsReport:
         """Report which git, python3, pip3, node, npm, uv and docker this machine would run.
 
-        For each tool: the path its name resolves to on PATH, the first line of its `--version`
-        output, and other copies further down PATH that the first one hides. Also lists PATH
-        problems: duplicate, missing, empty or relative entries. This is the PATH of the server
-        process, which the MCP client set when it started the server; a login shell may see a
-        different one. Runs only `<tool> --version`, for tools in absolute PATH directories.
+        Tools the user added with --tool come after those. For each tool: the path its name
+        resolves to on PATH, the first line of its `--version` output, and other copies further
+        down PATH that the first one hides. Also lists PATH problems: duplicate, missing, empty or
+        relative entries. This is the PATH of the server process, which the MCP client set when
+        it started the server; a login shell may see a different one. Runs only
+        `<tool> --version`, for tools in absolute PATH directories.
         """
-        return system.check_tools()
+        return system.check_tools(names)
 
     @server.tool(annotations=READ_ONLY)
     def find_port_listeners(
@@ -108,6 +110,13 @@ def create_server(roots: Sequence[Path]) -> MCPServer:
     return server
 
 
+def command_name(value: str) -> str:
+    # A name with a slash would be run as a path instead of being looked up on PATH.
+    if not value or "/" in value:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a command name")
+    return value
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="mcp-toolkit",
@@ -121,6 +130,14 @@ def main(argv: list[str] | None = None) -> None:
         metavar="PATH",
         help="a directory the file tools may read (repeatable); without one they read nothing",
     )
+    parser.add_argument(
+        "--tool",
+        action="append",
+        default=[],
+        type=command_name,
+        metavar="NAME",
+        help="also report this tool in check_tools (repeatable); it is run with --version",
+    )
     parser.add_argument("--version", action="version", version=VERSION)
     args = parser.parse_args(argv)
     # Client configs pass arguments without a shell, so `~` is not expanded for us.
@@ -128,4 +145,4 @@ def main(argv: list[str] | None = None) -> None:
     for root in roots:
         if not root.is_dir():
             parser.error(f"--root {root} is not a directory")
-    create_server(roots).run()
+    create_server(roots, args.tool).run()

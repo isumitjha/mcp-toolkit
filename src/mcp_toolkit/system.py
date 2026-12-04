@@ -5,6 +5,7 @@ import selectors
 import shutil
 import subprocess
 import time
+from collections.abc import Sequence
 
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -99,10 +100,10 @@ def path_problems(path: str) -> list[str]:
     return problems
 
 
-def check_tools() -> ToolsReport:
+def check_tools(names: Sequence[str]) -> ToolsReport:
     path = os.environ.get("PATH", "")
     tools = []
-    for name in TOOLS:
+    for name in names:
         hits = find_all(name, path)
         tools.append(
             ToolStatus(
