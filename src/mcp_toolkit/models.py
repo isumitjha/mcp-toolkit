@@ -39,6 +39,13 @@ class PortListeners(BaseModel):
     listeners: list[Listener]
 
 
+class BinaryArchitecture(BaseModel):
+    architectures: list[str] = Field(
+        description="Each architecture once, in slice order for a universal binary"
+    )
+    arm64: bool = Field(description="True if any slice runs natively on Apple Silicon")
+
+
 class EnvFileProblem(BaseModel):
     file: Literal["reference", "target"]
     line: int

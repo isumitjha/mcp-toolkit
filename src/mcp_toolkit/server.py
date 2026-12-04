@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Annotated
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from . import dotenv, system
-from .models import EnvFileProblem, EnvKeyDiff, PortListeners, ToolsReport
+from . import binary, dotenv, files, system
+from .models import BinaryArchitecture, EnvFileProblem, EnvKeyDiff, PortListeners, ToolsReport
 
 VERSION = version("isumitjha-mcp-toolkit")
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -82,6 +83,26 @@ def create_server(roots: Sequence[Path]) -> MCPServer:
                 for line, problem in env.problems
             ],
             problem_count=ref.problem_count + tgt.problem_count,
+        )
+
+    @server.tool(annotations=READ_ONLY)
+    def check_binary_architecture(
+        path: Annotated[str, Field(description="Executable or library file to inspect")],
+    ) -> BinaryArchitecture:
+        """Report the CPU architectures in a Mach-O or ELF binary, without running it.
+
+        Use it to find out whether a binary runs natively on Apple Silicon (arm64 or arm64e) or
+        only under Rosetta (x86_64), or which architecture a Linux binary was built for. A
+        universal binary lists each of its architectures once. Only the first 4 KiB are read.
+        The file must be inside a directory the server was started with (--root); a relative
+        path starts at the first of them.
+        """
+        try:
+            found = binary.architectures(files.read(path, roots, binary.HEADER_BYTES))
+        except ValueError as exc:
+            raise ToolError(f"{path}: {exc}") from None
+        return BinaryArchitecture(
+            architectures=found, arm64=not binary.APPLE_SILICON.isdisjoint(found)
         )
 
     return server

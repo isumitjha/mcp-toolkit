@@ -17,7 +17,7 @@ Most MCP clients start servers from a JSON configuration like this one. Where th
     "mcp-toolkit": {
       "command": "uvx",
       "args": [
-        "--from", "git+https://github.com/isumitjha/mcp-toolkit@v0.1.0",
+        "--from", "git+https://github.com/isumitjha/mcp-toolkit@v0.2.0",
         "mcp-toolkit", "--root", "/path/to/your/project"
       ]
     }
@@ -28,10 +28,10 @@ Most MCP clients start servers from a JSON configuration like this one. Where th
 Clients that take a command line instead can use:
 
 ```sh
-uvx --from git+https://github.com/isumitjha/mcp-toolkit@v0.1.0 mcp-toolkit --root .
+uvx --from git+https://github.com/isumitjha/mcp-toolkit@v0.2.0 mcp-toolkit --root .
 ```
 
-`@v0.1.0` pins a release, so the code the client runs changes only when you change the tag; without it, every start would run whatever is on `main`. `.` is the directory the client starts the server in, which differs between clients, so an absolute path is clearer. `--root` can be given more than once. Without it, the file tool refuses every path (see [Security](#security)). To install once instead of through `uvx`, run `uv tool install git+https://github.com/isumitjha/mcp-toolkit@v0.1.0` and use `"command": "mcp-toolkit"`.
+`@v0.2.0` pins a release, so the code the client runs changes only when you change the tag; without it, every start would run whatever is on `main`. `.` is the directory the client starts the server in, which differs between clients, so an absolute path is clearer. `--root` can be given more than once. Without it, the file tools refuse every path (see [Security](#security)). To install once instead of through `uvx`, run `uv tool install git+https://github.com/isumitjha/mcp-toolkit@v0.2.0` and use `"command": "mcp-toolkit"`.
 
 ## Tools
 
@@ -86,15 +86,25 @@ Values are never returned. Both paths must be inside a `--root`; a relative path
 
 A value that spans lines must be quoted. Without quotes, base64 data such as a PEM key can end in a line that looks like `NAME=` (the `=` is padding). Such a line is reported as a problem instead of a key when it comes right after a long line of base64, or when the name is in mixed case with no underscore and no value, so an empty key written that way, such as `apiKey=`, is reported too.
 
+### `check_binary_architecture`
+
+The CPU architectures in a Mach-O or ELF binary, read from its header without running it: does this tool run natively on Apple Silicon, or only under Rosetta? A universal binary lists each architecture once, in the order of its slices. New in 0.2.0.
+
+```json
+{"architectures": ["x86_64", "arm64e"], "arm64": true}
+```
+
+The `path` must be inside a `--root`, after symlinks are resolved. To check installed tools, add the directory that holds the real files, such as `--root /opt/homebrew` (its `bin` entries link into `Cellar`); `check_tools` shows where each tool lives. Recognised: `arm64`, `arm64e`, `arm64_32`, `x86_64`, `i386`, `arm`, `ppc`, `ppc64` and `riscv`; anything else is shown by number.
+
 ## Security
 
 The agent decides which tools to call and with which arguments, and it may be acting on text it read somewhere untrusted. So the server treats every argument as hostile and returns only what each tool describes.
 
 - **Read-only.** No tool runs a shell, writes a file, stops or signals a process, or opens a network connection.
 - **Fixed programs.** The server runs two kinds of program: `<tool> --version` for the seven tools above, and `lsof -nP -iTCP[:port] -sTCP:LISTEN -FpcLPn`. Both are taken only from absolute `PATH` directories, never from `.` or another relative entry, and run with an argument list instead of a shell command line, a timeout (5 and 15 seconds), stdin connected to `/dev/null` and a `PATH` without relative entries. At most 8 KiB of `--version` output and 1 MiB of `lsof` output is read; a program that prints more is stopped and counts as failed. Output is decoded with invalid bytes replaced. The port is checked to be an integer from 1 to 65535 before `lsof` runs, and `-n` and `-P` keep `lsof` from making DNS lookups.
-- **Files only under `--root`.** A path is resolved first, including `..` and every symlink, and refused unless the result is inside one of the roots. That stops `../`, absolute paths and symlinks that point elsewhere. The resolved path is then opened from the root one directory at a time without following symlinks, so a directory or file swapped for a symlink after the check makes the read fail instead of leaving the root. Only regular files are read: FIFOs and devices, which could block or have side effects, are refused before they are opened, and at most 1 MiB is read. Error messages repeat the path the agent gave, not where a symlink led.
-- **`--root` is about files only.** It limits which files the file tool reads, nothing else: `check_tools` reports where tools are installed and which `PATH` entries have problems, wherever they are on the machine.
-- **No root by default.** Without `--root`, the file tool refuses every path. The working directory would be a convenient default, but clients start servers in different places, often the home directory or `/`, so that default could quietly mean everything. Roots come only from the command line, not from the client's MCP roots, so whoever configures the server sets the boundary.
+- **Files only under `--root`.** A path is resolved first, including `..` and every symlink, and refused unless the result is inside one of the roots. That stops `../`, absolute paths and symlinks that point elsewhere. The resolved path is then opened from the root one directory at a time without following symlinks, so a directory or file swapped for a symlink after the check makes the read fail instead of leaving the root. Only regular files are read: FIFOs and devices, which could block or have side effects, are refused before they are opened, and at most 1 MiB of a dotenv file or 4 KiB of a binary is read. Error messages repeat the path the agent gave, not where a symlink led.
+- **`--root` is about files only.** It limits which files the file tools read, nothing else: `check_tools` reports where tools are installed and which `PATH` entries have problems, wherever they are on the machine.
+- **No root by default.** Without `--root`, the file tools refuse every path. The working directory would be a convenient default, but clients start servers in different places, often the home directory or `/`, so that default could quietly mean everything. Roots come only from the command line, not from the client's MCP roots, so whoever configures the server sets the boundary.
 - **No secrets.** Dotenv values are skipped while parsing and are never stored, returned or logged; problems are reported by line number. Only files named like dotenv files are read, and files that are mostly not `KEY=value` are refused: lines of other files, such as private keys, can look like `NAME=` and would return part of a secret as a key name. Process command lines, which often contain tokens, are never read.
 - **Clean text.** Control and format characters in anything that came from the system (paths, versions, process names, `lsof` errors) are replaced with U+FFFD, so the output cannot carry terminal escape sequences or hidden bidirectional text.
 
@@ -114,7 +124,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Roadmap
 
-- `check_binary_architecture`: the CPU architectures in a Mach-O or ELF binary, such as an x86_64-only tool on Apple Silicon
 - `--tool NAME` to check more tools than the default seven
 - The working directory of each listening process, to tell which project a dev server belongs to
 
